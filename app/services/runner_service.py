@@ -250,6 +250,30 @@ def _result_to_out(
     )
 
 
+def _run_to_out(run: TestRun, collection_name: str | None = None) -> TestRunOut:
+    duration_ms = None
+    if run.started_at and run.completed_at:
+        duration_ms = round(
+            (run.completed_at - run.started_at).total_seconds() * 1000
+        )
+    return TestRunOut(
+        id=run.id,
+        workspace_id=run.workspace_id,
+        collection_id=run.collection_id,
+        collection_name=collection_name,
+        environment_id=run.environment_id,
+        triggered_by=run.triggered_by,
+        trigger_type=run.trigger_type,
+        status=run.status,
+        total=run.total,
+        passed=run.passed,
+        failed=run.failed,
+        started_at=run.started_at,
+        completed_at=run.completed_at,
+        duration_ms=duration_ms,
+    )
+
+
 # ── Service class ─────────────────────────────────────────────────────────────
 
 class RunnerService:
@@ -359,7 +383,7 @@ class RunnerService:
         self._db.add(run)
         await self._db.flush()
 
-        return TestRunOut.model_validate(run)
+        return _run_to_out(run)
 
     # ── History ────────────────────────────────────────────────────────────────
 
@@ -370,20 +394,66 @@ class RunnerService:
         *,
         page: int = 1,
         page_size: int = 20,
+        status: str | None = None,
+        trigger_type: str | None = None,
         collection_id: str | None = None,
+        started_after: str | None = None,
+        started_before: str | None = None,
+        sort_by: str = "started_at",
+        sort_dir: str = "desc",
     ):
+        from datetime import timezone
+        from app.schemas.collection import Page
+
         ws = await self._ws_repo.get_owned(workspace_id, user.id)
         if ws is None:
             raise HTTPException(status_code=404, detail="Workspace not found")
 
-        from app.schemas.collection import Page
+        from datetime import datetime as _dt
+
+        def _parse_dt(s: str | None):
+            if not s:
+                return None
+            try:
+                return _dt.fromisoformat(s).replace(tzinfo=timezone.utc) if s.endswith("Z") is False else _dt.fromisoformat(s.replace("Z", "+00:00"))
+            except ValueError:
+                return None
+
         rows, total = await self._run_repo.list_by_workspace(
             workspace_id, user.id,
             page=page, page_size=page_size,
+            status=status,
+            trigger_type=trigger_type,
             collection_id=collection_id,
+            started_after=_parse_dt(started_after),
+            started_before=_parse_dt(started_before),
+            sort_by=sort_by,
+            sort_dir=sort_dir,
         )
-        items = [TestRunOut.model_validate(r) for r in rows]
+        items = [_run_to_out(run, cname) for run, cname in rows]
         return Page.build(items, total, page, page_size)
+
+    async def get_stats(self, user: User, workspace_id: str):
+        from app.schemas.runner import RunStats
+
+        ws = await self._ws_repo.get_owned(workspace_id, user.id)
+        if ws is None:
+            raise HTTPException(status_code=404, detail="Workspace not found")
+
+        data = await self._run_repo.get_stats(workspace_id, user.id)
+        total   = data["total"] or 0
+        passed  = int(data["passed"] or 0)
+        failed  = int(data["failed"] or 0)
+        errors  = int(data["errors"] or 0)
+        return RunStats(
+            total_runs=total,
+            passed_runs=passed,
+            failed_runs=failed,
+            error_runs=errors,
+            pass_rate=passed / total if total else 0.0,
+            avg_duration_ms=None,
+            avg_response_time_ms=None,
+        )
 
     async def get_run(self, user: User, run_id: str):
         from app.schemas.runner import TestRunDetail
@@ -391,7 +461,7 @@ class RunnerService:
         if run is None:
             raise HTTPException(status_code=404, detail="Run not found")
         return TestRunDetail(
-            **TestRunOut.model_validate(run).model_dump(),
+            **_run_to_out(run).model_dump(),
             results=[_result_to_out(r) for r in run.results],
         )
 
