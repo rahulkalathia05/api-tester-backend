@@ -17,6 +17,9 @@ from app.schemas.collection import (
     CreateApiRequestBody,
     CreateAssertionRequest,
     CreateCollectionRequest,
+    AssertionPreviewRequest,
+    AssertionPreviewResponse,
+    AssertionPreviewResultItem,
     Page,
     UpdateApiRequestBody,
     UpdateAssertionRequest,
@@ -262,3 +265,74 @@ class CollectionService:
         assertion = await self._get_assertion_owned(assertion_id, user.id)
         await self._db.delete(assertion)
         await self._db.flush()
+
+    async def list_assertions(self, user: User, request_id: str) -> list[AssertionOut]:
+        """Return all assertions for a request the user owns."""
+        if await self._req_repo.get_owned(request_id, user.id) is None:
+            raise _404_REQUEST
+        rows = await self._db.execute(
+            select(Assertion)
+            .where(Assertion.request_id == request_id)
+            .order_by(Assertion.created_at)
+        )
+        return [AssertionOut.model_validate(a) for a in rows.scalars().all()]
+
+    async def get_assertion(self, user: User, assertion_id: str) -> AssertionOut:
+        """Return a single assertion verified through ownership."""
+        assertion = await self._get_assertion_owned(assertion_id, user.id)
+        return AssertionOut.model_validate(assertion)
+
+    async def preview_assertions(
+        self,
+        user: User,
+        request_id: str,
+        body: AssertionPreviewRequest,
+    ) -> AssertionPreviewResponse:
+        """
+        Evaluate all assertions on a request against a provided sample response.
+
+        This lets users iterate on their assertions locally without making a
+        real HTTP request.  The sample response is never persisted.
+        """
+        from app.services.assertion_engine import HttpResult, evaluate_assertions
+
+        if await self._req_repo.get_owned(request_id, user.id) is None:
+            raise _404_REQUEST
+
+        rows = await self._db.execute(
+            select(Assertion)
+            .where(Assertion.request_id == request_id)
+            .order_by(Assertion.created_at)
+        )
+        assertions = list(rows.scalars().all())
+
+        http_result = HttpResult(
+            status_code=body.status_code,
+            headers={k.lower(): v for k, v in body.headers.items()},
+            body=body.body,
+            response_time_ms=body.response_time_ms,
+            error=None,
+        )
+
+        outcomes = evaluate_assertions(assertions, http_result)
+
+        items = [
+            AssertionPreviewResultItem(
+                assertion_id=o.assertion_id or "",
+                type=o.assertion_snapshot["type"],
+                operator=o.assertion_snapshot["operator"],
+                expected_value=o.assertion_snapshot["expected_value"],
+                path=o.assertion_snapshot.get("path"),
+                passed=o.passed,
+                actual_value=o.actual_value,
+                error_message=o.error_message,
+            )
+            for o in outcomes
+        ]
+        passed = sum(1 for i in items if i.passed)
+        return AssertionPreviewResponse(
+            total=len(items),
+            passed=passed,
+            failed=len(items) - passed,
+            results=items,
+        )

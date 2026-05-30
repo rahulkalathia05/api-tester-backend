@@ -5,6 +5,8 @@ from app.schemas.collection import (
     ApiRequestDetail,
     ApiRequestOut,
     AssertionOut,
+    AssertionPreviewRequest,
+    AssertionPreviewResponse,
     CollectionDetail,
     CollectionOut,
     CreateApiRequestBody,
@@ -143,6 +145,47 @@ async def delete_request(
 
 
 # ── Assertions ────────────────────────────────────────────────────────────────
+
+@router.get(
+    "/requests/{request_id}/assertions",
+    response_model=list[AssertionOut],
+    tags=["assertions"],
+)
+async def list_assertions(
+    request_id: str,
+    current_user: CurrentUser,
+    db: DBDep,
+) -> list[AssertionOut]:
+    return await CollectionService(db).list_assertions(current_user, request_id)
+
+
+@router.get(
+    "/assertions/{assertion_id}",
+    response_model=AssertionOut,
+    tags=["assertions"],
+)
+async def get_assertion(
+    assertion_id: str,
+    current_user: CurrentUser,
+    db: DBDep,
+) -> AssertionOut:
+    return await CollectionService(db).get_assertion(current_user, assertion_id)
+
+
+@router.post(
+    "/requests/{request_id}/assertions/preview",
+    response_model=AssertionPreviewResponse,
+    tags=["assertions"],
+    summary="Preview assertions against a sample response without executing the request",
+)
+async def preview_assertions(
+    request_id: str,
+    body: AssertionPreviewRequest,
+    current_user: CurrentUser,
+    db: DBDep,
+) -> AssertionPreviewResponse:
+    return await CollectionService(db).preview_assertions(current_user, request_id, body)
+
 
 @router.post(
     "/requests/{request_id}/assertions",

@@ -70,6 +70,39 @@ class UpdateAssertionRequest(BaseModel):
         return self
 
 
+class AssertionPreviewRequest(BaseModel):
+    """
+    Sample response to evaluate assertions against.
+
+    Used by POST /requests/{id}/assertions/preview so users can validate
+    their assertions locally before running a real request.
+    """
+    status_code: int = Field(default=200, ge=100, le=599)
+    response_time_ms: int = Field(default=100, ge=0)
+    headers: dict[str, str] = Field(default_factory=dict)
+    body: str | None = Field(default=None, max_length=1_000_000)
+
+
+class AssertionPreviewResultItem(BaseModel):
+    """Outcome for one assertion in a preview evaluation."""
+    assertion_id: str
+    type: str
+    operator: str
+    expected_value: str
+    path: str | None
+    passed: bool
+    actual_value: str | None
+    error_message: str | None
+
+
+class AssertionPreviewResponse(BaseModel):
+    """Full preview result — one item per assertion on the request."""
+    total: int
+    passed: int
+    failed: int
+    results: list[AssertionPreviewResultItem]
+
+
 # ── API Request schemas ───────────────────────────────────────────────────────
 
 HTTP_METHODS = Literal["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]
