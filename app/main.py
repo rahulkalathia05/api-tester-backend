@@ -21,6 +21,7 @@ from app.routers.analytics import router as analytics_router
 from app.routers.collections import router as collections_router
 from app.routers.environments import router as environments_router
 from app.routers.runner import router as runner_router
+from app.routers.schedules import router as schedules_router
 from app.utils.logger import get_logger, setup_logging
 
 setup_logging()
@@ -88,9 +89,7 @@ app.include_router(collections_router)   # /workspaces/*/collections, /collectio
 app.include_router(runner_router)        # /requests/*/run, /collections/*/run, /runs/*, /results/*
 app.include_router(analytics_router)    # /workspaces/{id}/analytics
 app.include_router(environments_router) # /workspaces/*/environments, /environments/*, /variables/*
-# Phase 2 routers (uncomment as implemented):
-# app.include_router(test_runs.router,                           tags=["test-runs"])
-# app.include_router(schedules.router,                           tags=["schedules"])
+app.include_router(schedules_router)    # /collections/*/schedules, /schedules/*, /schedules/presets
 # app.include_router(analytics.router,  prefix="/workspaces",   tags=["analytics"])
 
 

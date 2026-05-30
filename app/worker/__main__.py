@@ -29,6 +29,7 @@ from app.core.redis_client import get_redis_client
 from app.utils.logger import setup_logging
 from app.worker.executor import execute_collection_run, recover_stalled_runs
 from app.worker.queue import dequeue_run, enqueue_run, pop_due_retries
+from app.worker.scheduler import schedule_loop
 
 setup_logging()
 logger = logging.getLogger("app.worker")
@@ -169,6 +170,7 @@ async def main() -> None:
     await asyncio.gather(
         _job_loop(redis, semaphore, shutdown),
         _retry_loop(redis, shutdown),
+        schedule_loop(redis, shutdown),    # fires cron schedules every 60 s
     )
 
     # Gracefully wait for in-flight tasks
