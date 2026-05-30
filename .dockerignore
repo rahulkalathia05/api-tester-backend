@@ -1,12 +1,12 @@
 __pycache__/
 *.pyc
+*.pyo
 .pytest_cache/
 venv/
 .venv/
 .env
 .env.*
 tests/
-uploads/
 *.db
 *.sqlite3
 .DS_Store
