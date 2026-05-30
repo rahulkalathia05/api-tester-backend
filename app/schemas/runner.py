@@ -149,6 +149,39 @@ class AiAnalysisOut(BaseModel):
         return super().model_validate(obj, **kwargs)
 
 
+# ── Diff ─────────────────────────────────────────────────────────────────────
+# Re-export the Pydantic models defined in diff_service so the router only
+# imports from one schemas module.
+
+from app.services.diff_service import (  # noqa: E402
+    FieldChange,
+    ResultDiff,
+    ResultSnapshot,
+    SectionDiff,
+)
+
+__all__ = [
+    "FieldChange", "ResultDiff", "ResultSnapshot", "SectionDiff",
+]
+
+
+class DiffRequest(BaseModel):
+    """Body for POST /results/diff."""
+    result_id_a: str
+    result_id_b: str
+
+
+class ResultHistoryItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    test_run_id: str
+    status: str
+    response_status: int | None
+    response_time_ms: int | None
+    executed_at: datetime
+
+
 # ── Aggregate stats ───────────────────────────────────────────────────────────
 
 class RunStats(BaseModel):

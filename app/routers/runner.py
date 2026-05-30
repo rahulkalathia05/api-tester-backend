@@ -5,6 +5,9 @@ from app.schemas.collection import Page
 from app.schemas.runner import (
     AiAnalysisOut,
     CollectionRunRequest,
+    DiffRequest,
+    ResultDiff,
+    ResultHistoryItem,
     RunStats,
     SingleRunRequest,
     TestResultOut,
@@ -12,6 +15,7 @@ from app.schemas.runner import (
     TestRunOut,
 )
 from app.services.ai_service import AiService
+from app.services.diff_service import DiffService
 from app.services.runner_service import RunnerService
 from app.worker.queue import enqueue_run
 
@@ -131,3 +135,46 @@ async def get_analysis(
     db: DBDep,
 ) -> AiAnalysisOut:
     return await AiService(db).get_analysis(result_id, current_user.id)
+
+
+# ── Diff ──────────────────────────────────────────────────────────────────────
+
+@router.post(
+    "/results/diff",
+    response_model=ResultDiff,
+    summary="Diff two test results field-by-field",
+    description=(
+        "Compares two TestResult objects across five sections: "
+        "status code, response time, headers, body (deep JSON diff), and schema "
+        "(fields that changed type or appeared/disappeared)."
+    ),
+)
+async def diff_results(
+    body: DiffRequest,
+    current_user: CurrentUser,
+    db: DBDep,
+) -> ResultDiff:
+    return await DiffService(db).compare(
+        body.result_id_a, body.result_id_b, current_user.id
+    )
+
+
+@router.get(
+    "/requests/{request_id}/history",
+    response_model=list[ResultHistoryItem],
+    summary="Recent executions of a specific request",
+    description=(
+        "Returns the last N test results for a given request — "
+        "used by the diff UI to let users pick which execution to compare against."
+    ),
+)
+async def request_history(
+    request_id: str,
+    current_user: CurrentUser,
+    db: DBDep,
+    limit: int = Query(default=10, ge=1, le=50),
+) -> list[ResultHistoryItem]:
+    results = await DiffService(db).list_request_history(
+        request_id, current_user.id, limit=limit
+    )
+    return [ResultHistoryItem.model_validate(r) for r in results]
