@@ -17,6 +17,7 @@ from app.core.redis_client import get_redis_client
 from app.middleware.logging import RequestLoggingMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.routers import auth, workspaces
+from app.routers.analytics import router as analytics_router
 from app.routers.collections import router as collections_router
 from app.routers.runner import router as runner_router
 from app.utils.logger import get_logger, setup_logging
@@ -84,6 +85,7 @@ app.include_router(auth.router,        prefix="/auth",       tags=["auth"])
 app.include_router(workspaces.router,  prefix="/workspaces", tags=["workspaces"])
 app.include_router(collections_router)   # /workspaces/*/collections, /collections/*, /requests/*, /assertions/*
 app.include_router(runner_router)        # /requests/*/run, /collections/*/run, /runs/*, /results/*
+app.include_router(analytics_router)    # /workspaces/{id}/analytics
 # Phase 2 routers (uncomment as implemented):
 # app.include_router(environments.router, prefix="/workspaces", tags=["environments"])
 # app.include_router(test_runs.router,                           tags=["test-runs"])
