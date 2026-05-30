@@ -44,10 +44,9 @@ async def main() -> None:
         logger.info("Dequeued run %s", run_id, extra={"run_id": run_id})
 
         try:
-            # Phase 2: import and call the executor here
-            # from app.worker.executor import execute_run
-            # await execute_run(run_id)
-            logger.info("Run %s processed (executor stub)", run_id)
+            from app.worker.executor import execute_collection_run
+            await execute_collection_run(run_id)
+            logger.info("Run %s complete", run_id, extra={"run_id": run_id})
         except Exception:
             logger.exception("Run %s failed", run_id, extra={"run_id": run_id})
 

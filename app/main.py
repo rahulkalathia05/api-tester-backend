@@ -18,6 +18,7 @@ from app.middleware.logging import RequestLoggingMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.routers import auth, workspaces
 from app.routers.collections import router as collections_router
+from app.routers.runner import router as runner_router
 from app.utils.logger import get_logger, setup_logging
 
 setup_logging()
@@ -81,7 +82,8 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 
 app.include_router(auth.router,        prefix="/auth",       tags=["auth"])
 app.include_router(workspaces.router,  prefix="/workspaces", tags=["workspaces"])
-app.include_router(collections_router)   # owns its own prefixes (/workspaces/*/collections, /collections/*, /requests/*, /assertions/*)
+app.include_router(collections_router)   # /workspaces/*/collections, /collections/*, /requests/*, /assertions/*
+app.include_router(runner_router)        # /requests/*/run, /collections/*/run, /runs/*, /results/*
 # Phase 2 routers (uncomment as implemented):
 # app.include_router(environments.router, prefix="/workspaces", tags=["environments"])
 # app.include_router(test_runs.router,                           tags=["test-runs"])
