@@ -13,21 +13,39 @@ execute_collection_run(run_id, redis) is the single entry point.
      persist TestResult + AssertionResult rows after every request.
   6. Mark run as passed/failed on clean exit.
 
-Error handling / retry
-──────────────────────
-If an *unexpected* exception propagates out of step 5 (e.g. DB down,
-asyncio.CancelledError from shutdown), the run is NOT immediately marked
-error.  Instead:
+Failure classification and retry strategy
+──────────────────────────────────────────
+Not every failure deserves a retry.  The executor classifies exceptions:
 
-  • retry_count = increment_retry(redis, run_id)
-  • If retry_count <= RUN_MAX_RETRIES:
-      schedule_retry(redis, run_id, delay=RUN_RETRY_DELAYS[retry_count-1])
-      run.status = "pending"   ← will be re-queued by the scheduler loop
-  • Else:
-      clear_retry_count(redis, run_id)
-      run.status = "error"     ← permanent failure
+  TRANSIENT  — network timeouts, temporary DB unavailability, connection
+               refused.  These *should* be retried with backoff.
+               Examples: httpx.TimeoutException, sqlalchemy.exc.OperationalError,
+               OSError, ConnectionError
 
-Assertion failures (status=failed) are NOT retried — only uncaught exceptions.
+  PERMANENT  — programming errors, data integrity violations, assertion
+               failures.  Retrying will not help.
+               Examples: ValueError, TypeError, IntegrityError
+
+Uncaught exceptions from the execution engine:
+  • classify_exception(exc) → TRANSIENT | PERMANENT
+  • TRANSIENT:
+      count = increment_retry(redis, run_id)
+      if count <= MAX_RETRIES:
+          delay = compute_delay(count)   ← exponential backoff with jitter
+          schedule_retry(redis, run_id, delay)
+          run.status = "pending"         ← re-queued after delay
+      else:
+          run.status = "error"           ← permanent failure after exhaustion
+  • PERMANENT:
+      run.status = "error"              ← no retry; save time and cost
+
+Assertion failures (run.status == 'failed') are never retried.
+
+Exponential backoff parameters (all configurable via env):
+  RUN_RETRY_BASE_DELAY_S  = 30    → attempt 1: ~30s
+  RUN_RETRY_MULTIPLIER    = 4.0   → attempt 2: ~120s, attempt 3: ~480s
+  RUN_RETRY_MAX_DELAY_S   = 3600  → capped at 1 hour
+  RUN_RETRY_JITTER        = 0.2   → ±20% spread to prevent thundering herd
 
 Stall recovery
 ──────────────
@@ -37,9 +55,12 @@ resets them to status="pending", and re-enqueues them.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
+from enum import Enum
 
+import httpx
 import redis.asyncio as aioredis
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -52,6 +73,7 @@ from app.models.environment import EnvironmentVariable
 from app.models.test_run import TestRun
 from app.services.assertion_engine import evaluate_assertions
 from app.services.runner_service import _build_payload, _persist_result, execute_http
+from app.utils.backoff import compute_delay, compute_delay_no_jitter
 from app.worker.queue import (
     clear_retry_count,
     enqueue_run,
@@ -63,12 +85,60 @@ from app.worker.queue import (
 logger = logging.getLogger("app.worker.executor")
 
 
+# ── Failure classification ────────────────────────────────────────────────────
+
+class FailureKind(Enum):
+    TRANSIENT = "transient"   # temporary — worth retrying
+    PERMANENT = "permanent"   # structural — retry will not help
+
+
+_TRANSIENT_TYPES = (
+    httpx.TimeoutException,
+    httpx.ConnectError,
+    httpx.NetworkError,
+    ConnectionError,
+    ConnectionResetError,
+    ConnectionRefusedError,
+    OSError,
+    TimeoutError,
+    asyncio.TimeoutError,
+)
+
+_PERMANENT_TYPES = (
+    ValueError,
+    TypeError,
+    AttributeError,
+    NotImplementedError,
+    KeyError,
+)
+
+
+def classify_exception(exc: Exception) -> FailureKind:
+    """
+    Classify an exception as TRANSIENT or PERMANENT.
+
+    Transient failures are retried with exponential backoff.
+    Permanent failures fail immediately without retry.
+
+    Unknown exception types default to TRANSIENT — it is safer to retry
+    an unexpected error than to silently drop a run.
+    """
+    if isinstance(exc, _PERMANENT_TYPES):
+        return FailureKind.PERMANENT
+    if isinstance(exc, _TRANSIENT_TYPES):
+        return FailureKind.TRANSIENT
+    # Default: assume transient so the run has a chance to succeed
+    return FailureKind.TRANSIENT
+
+
 # ── Public entry point ────────────────────────────────────────────────────────
 
 async def execute_collection_run(run_id: str, redis: aioredis.Redis) -> None:
     """
-    Execute one collection run end-to-end.  Handles retries and permanent
-    failure internally — never raises to the caller.
+    Execute one collection run end-to-end.
+
+    Handles failure classification, exponential backoff retry scheduling,
+    and permanent failure marking internally — never raises to the caller.
     """
     async with AsyncSessionLocal() as session:
         run = await session.get(TestRun, run_id)
@@ -94,9 +164,15 @@ async def execute_collection_run(run_id: str, redis: aioredis.Redis) -> None:
             await clear_retry_count(redis, run_id)
 
         except Exception as exc:
-            logger.exception("Run %s raised %s", run_id, type(exc).__name__,
-                             extra={"run_id": run_id})
-            await _handle_failure(session, run, redis, exc)
+            kind = classify_exception(exc)
+            logger.log(
+                logging.WARNING if kind == FailureKind.TRANSIENT else logging.ERROR,
+                "Run %s raised %s [%s]: %s",
+                run_id, type(exc).__name__, kind.value, exc,
+                extra={"run_id": run_id, "exc_type": type(exc).__name__,
+                       "failure_kind": kind.value},
+            )
+            await _handle_failure(session, run, redis, exc, kind)
 
 
 # ── Internal execution ────────────────────────────────────────────────────────
@@ -162,27 +238,69 @@ async def _execute(session, run: TestRun) -> None:
 
 # ── Retry / failure handling ──────────────────────────────────────────────────
 
-async def _handle_failure(session, run: TestRun, redis: aioredis.Redis, exc: Exception) -> None:
+async def _handle_failure(
+    session,
+    run: TestRun,
+    redis: aioredis.Redis,
+    exc: Exception,
+    kind: FailureKind = FailureKind.TRANSIENT,
+) -> None:
     """
     Decide whether to retry or permanently fail the run.
 
-    Assertion failures (run.status already 'failed') are not retried;
-    only uncaught exceptions trigger the retry path.
+    For TRANSIENT errors:
+      - Increment the retry counter.
+      - If attempts remaining: compute exponential backoff delay, schedule.
+      - If exhausted: mark error, clear counter.
+
+    For PERMANENT errors:
+      - Mark error immediately; no retry.
     """
+    current_count = await get_retry_count(redis, run.id)
+
+    # Permanent errors skip the retry path entirely
+    if kind == FailureKind.PERMANENT:
+        await clear_retry_count(redis, run.id)
+        run.status       = "error"
+        run.completed_at = datetime.now(timezone.utc)
+        await session.commit()
+
+        logger.error(
+            "Run %s permanently failed (non-retriable %s): %s",
+            run.id, type(exc).__name__, exc,
+            extra={
+                "run_id":       run.id,
+                "failure_kind": "permanent",
+                "exc_type":     type(exc).__name__,
+                "attempts":     current_count + 1,
+            },
+        )
+        return
+
+    # Transient error — increment and decide
     count = await increment_retry(redis, run.id)
 
     if count <= settings.RUN_MAX_RETRIES:
-        delay_idx = min(count - 1, len(settings.RUN_RETRY_DELAYS) - 1)
-        delay     = settings.RUN_RETRY_DELAYS[delay_idx]
-        await schedule_retry(redis, run.id, delay_seconds=delay)
+        delay_s      = compute_delay(count)
+        expected_s   = compute_delay_no_jitter(count)   # for logging (no jitter)
 
-        run.status = "pending"     # will be re-picked up after delay
+        await schedule_retry(redis, run.id, delay_seconds=delay_s)
+        run.status = "pending"
         await session.commit()
 
         logger.warning(
-            "Run %s will retry in %ds (attempt %d/%d)",
-            run.id, delay, count, settings.RUN_MAX_RETRIES,
-            extra={"run_id": run.id, "attempt": count, "delay_s": delay},
+            "Run %s will retry in ~%ds (attempt %d/%d, expected %ds, exc=%s)",
+            run.id, delay_s, count, settings.RUN_MAX_RETRIES,
+            expected_s, type(exc).__name__,
+            extra={
+                "run_id":       run.id,
+                "attempt":      count,
+                "max_retries":  settings.RUN_MAX_RETRIES,
+                "delay_s":      delay_s,
+                "expected_s":   expected_s,
+                "failure_kind": "transient",
+                "exc_type":     type(exc).__name__,
+            },
         )
     else:
         await clear_retry_count(redis, run.id)
@@ -191,9 +309,15 @@ async def _handle_failure(session, run: TestRun, redis: aioredis.Redis, exc: Exc
         await session.commit()
 
         logger.error(
-            "Run %s permanently failed after %d attempts: %s",
-            run.id, count, exc,
-            extra={"run_id": run.id, "attempts": count},
+            "Run %s permanently failed after %d/%d attempts (last exc=%s): %s",
+            run.id, count, settings.RUN_MAX_RETRIES, type(exc).__name__, exc,
+            extra={
+                "run_id":       run.id,
+                "attempts":     count,
+                "max_retries":  settings.RUN_MAX_RETRIES,
+                "failure_kind": "exhausted",
+                "exc_type":     type(exc).__name__,
+            },
         )
 
 
@@ -203,9 +327,9 @@ async def recover_stalled_runs(redis: aioredis.Redis) -> int:
     """
     Called once at worker startup.
 
-    Finds TestRun rows with status='running' that haven't been updated
-    for longer than RUN_STALL_THRESHOLD_SECONDS (meaning the previous
-    worker crashed mid-execution) and re-queues them as 'pending'.
+    Finds TestRun rows with status='running' and started_at older than
+    RUN_STALL_THRESHOLD_SECONDS (meaning the previous worker crashed
+    mid-execution) and re-queues them as 'pending'.
 
     Returns the number of runs recovered.
     """

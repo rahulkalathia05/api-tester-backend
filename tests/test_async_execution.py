@@ -198,30 +198,39 @@ class TestExecutorRetry:
         assert await get_retry_count(redis, run.id) == 0
         assert await scheduled_count(redis) == 0
 
-    async def test_retry_delay_uses_config(self, redis):
+    async def test_retry_delay_uses_backoff(self, redis):
         from app.worker.executor import _handle_failure
+        from app.utils.backoff import compute_delay_no_jitter
         import time
         run     = self._fake_run("delay-test")
         session = AsyncMock()
         await _handle_failure(session, run, redis, RuntimeError("x"))
-        score = await redis.zscore(settings.RUN_SCHEDULED_KEY, "delay-test")
-        expected = time.time() + settings.RUN_RETRY_DELAYS[0]
-        assert abs(score - expected) < 5
+        score    = await redis.zscore(settings.RUN_SCHEDULED_KEY, "delay-test")
+        expected = time.time() + compute_delay_no_jitter(1)
+        jitter_margin = compute_delay_no_jitter(1) * settings.RUN_RETRY_JITTER + 1
+        assert abs(score - expected) < jitter_margin + 1
 
     async def test_retry_uses_escalating_delays(self, redis):
-        """Second failure should use the second delay in the config list."""
+        """Second failure should schedule a longer delay than the first."""
         from app.worker.executor import _handle_failure
+        from app.utils.backoff import compute_delay_no_jitter
         import time
         run     = self._fake_run("escalating")
         session = AsyncMock()
         # First failure
         await _handle_failure(session, run, redis, RuntimeError("1"))
+        score_1 = await redis.zscore(settings.RUN_SCHEDULED_KEY, "escalating")
+        await redis.zrem(settings.RUN_SCHEDULED_KEY, "escalating")
+
         # Second failure
         run.status = "pending"
         await _handle_failure(session, run, redis, RuntimeError("2"))
-        score    = await redis.zscore(settings.RUN_SCHEDULED_KEY, "escalating")
-        expected = time.time() + settings.RUN_RETRY_DELAYS[1]
-        assert abs(score - expected) < 5
+        score_2 = await redis.zscore(settings.RUN_SCHEDULED_KEY, "escalating")
+
+        expected_2 = time.time() + compute_delay_no_jitter(2)
+        jitter_2   = compute_delay_no_jitter(2) * settings.RUN_RETRY_JITTER + 1
+        assert abs(score_2 - expected_2) < jitter_2 + 1
+        assert score_2 > score_1   # second delay is longer
 
     async def test_successful_run_clears_retry_counter(self, redis):
         await increment_retry(redis, "success-run")

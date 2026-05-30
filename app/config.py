@@ -50,8 +50,12 @@ class Settings(BaseSettings):
     # Per-run retry counter prefix — key: runner:retry:{run_id}
     RUN_RETRY_PREFIX: str = "runner:retry:"
     RUN_MAX_RETRIES: int = 3
-    # Seconds to wait before each retry attempt (index 0 = first retry)
-    RUN_RETRY_DELAYS: list[int] = [30, 120, 600]
+    # ── Exponential backoff parameters ───────────────────────────────────────
+    # Computed delay = min(BASE * MULTIPLIER^(attempt-1), MAX_DELAY_S) ± jitter
+    RUN_RETRY_BASE_DELAY_S: int   = 30      # seconds for the first retry
+    RUN_RETRY_MULTIPLIER:  float  = 4.0     # delay grows 4× each attempt: 30s → 120s → 480s
+    RUN_RETRY_MAX_DELAY_S: int    = 3600    # hard cap (1 hour)
+    RUN_RETRY_JITTER:      float  = 0.2     # ±20% random jitter to spread thundering herds
     # TTL for retry counter keys (cleanup after 24 h)
     RUN_RETRY_TTL: int = 86_400
     # Max concurrent collection runs in the worker

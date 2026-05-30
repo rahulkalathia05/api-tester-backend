@@ -197,6 +197,20 @@ class CancelRunResponse(BaseModel):
     message: str
 
 
+class RetryStatus(BaseModel):
+    """Current retry state for a run."""
+    run_id: str
+    run_status: str
+    attempt_count: int          # how many times this run has been attempted
+    max_retries: int            # global ceiling from config
+    attempts_remaining: int     # max_retries - attempt_count
+    is_retrying: bool           # True when a retry is scheduled
+    next_retry_at: datetime | None  # when the next attempt is scheduled (UTC)
+    # Projected schedule for remaining attempts (deterministic, no jitter)
+    retry_schedule: list[int]   # delay_s per remaining attempt
+    failure_kind: str | None    # "transient" | "permanent" | "exhausted" | null
+
+
 # ── Aggregate stats ───────────────────────────────────────────────────────────
 
 class RunStats(BaseModel):

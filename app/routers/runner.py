@@ -10,6 +10,7 @@ from app.schemas.runner import (
     QueueStatus,
     ResultDiff,
     ResultHistoryItem,
+    RetryStatus,
     RunStats,
     SingleRunRequest,
     TestResultOut,
@@ -210,3 +211,21 @@ async def cancel_run(
     db: DBDep,
 ) -> CancelRunResponse:
     return await QueueService(db).cancel_run(current_user, run_id)
+
+
+@router.get(
+    "/runs/{run_id}/retry-status",
+    response_model=RetryStatus,
+    summary="Current retry state for a run",
+    description=(
+        "Returns attempt count, retry schedule, next retry timestamp, and "
+        "failure classification (transient/permanent/exhausted)."
+    ),
+)
+async def get_retry_status(
+    run_id: str,
+    current_user: CurrentUser,
+    db: DBDep,
+    redis: RedisDep,
+) -> RetryStatus:
+    return await QueueService(db, redis).get_retry_status(current_user, run_id)
