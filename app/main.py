@@ -17,6 +17,7 @@ from app.core.redis_client import get_redis_client
 from app.middleware.logging import RequestLoggingMiddleware
 from app.middleware.security_headers import SecurityHeadersMiddleware
 from app.routers import auth, workspaces
+from app.routers.collections import router as collections_router
 from app.utils.logger import get_logger, setup_logging
 
 setup_logging()
@@ -78,12 +79,11 @@ app.add_exception_handler(Exception, unhandled_exception_handler)
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 
-app.include_router(auth.router,       prefix="/auth",       tags=["auth"])
-app.include_router(workspaces.router, prefix="/workspaces", tags=["workspaces"])
+app.include_router(auth.router,        prefix="/auth",       tags=["auth"])
+app.include_router(workspaces.router,  prefix="/workspaces", tags=["workspaces"])
+app.include_router(collections_router)   # owns its own prefixes (/workspaces/*/collections, /collections/*, /requests/*, /assertions/*)
 # Phase 2 routers (uncomment as implemented):
 # app.include_router(environments.router, prefix="/workspaces", tags=["environments"])
-# app.include_router(collections.router,                         tags=["collections"])
-# app.include_router(requests.router,                            tags=["requests"])
 # app.include_router(test_runs.router,                           tags=["test-runs"])
 # app.include_router(schedules.router,                           tags=["schedules"])
 # app.include_router(analytics.router,  prefix="/workspaces",   tags=["analytics"])
