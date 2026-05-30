@@ -182,6 +182,21 @@ class ResultHistoryItem(BaseModel):
     executed_at: datetime
 
 
+# ── Queue / async execution ───────────────────────────────────────────────────
+
+class QueueStatus(BaseModel):
+    """Snapshot of the async execution queue."""
+    queue_depth: int        # jobs waiting to be picked up by a worker
+    scheduled_retries: int  # jobs waiting in the sorted retry set
+    total_pending: int      # pending TestRun rows (includes both above)
+
+
+class CancelRunResponse(BaseModel):
+    run_id: str
+    cancelled: bool
+    message: str
+
+
 # ── Aggregate stats ───────────────────────────────────────────────────────────
 
 class RunStats(BaseModel):

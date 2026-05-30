@@ -4,8 +4,10 @@ from app.dependencies import CurrentUser, DBDep, RedisDep
 from app.schemas.collection import Page
 from app.schemas.runner import (
     AiAnalysisOut,
+    CancelRunResponse,
     CollectionRunRequest,
     DiffRequest,
+    QueueStatus,
     ResultDiff,
     ResultHistoryItem,
     RunStats,
@@ -16,6 +18,7 @@ from app.schemas.runner import (
 )
 from app.services.ai_service import AiService
 from app.services.diff_service import DiffService
+from app.services.queue_service import QueueService
 from app.services.runner_service import RunnerService
 from app.worker.queue import enqueue_run
 
@@ -178,3 +181,32 @@ async def request_history(
         request_id, current_user.id, limit=limit
     )
     return [ResultHistoryItem.model_validate(r) for r in results]
+
+
+# ── Async execution queue ─────────────────────────────────────────────────────
+
+@router.get(
+    "/workspaces/{workspace_id}/queue/status",
+    response_model=QueueStatus,
+    summary="Queue depth and retry counts",
+)
+async def queue_status(
+    workspace_id: str,
+    current_user: CurrentUser,
+    db: DBDep,
+    redis: RedisDep,
+) -> QueueStatus:
+    return await QueueService(db, redis).get_status(current_user, workspace_id)
+
+
+@router.post(
+    "/runs/{run_id}/cancel",
+    response_model=CancelRunResponse,
+    summary="Cancel a queued (pending) run",
+)
+async def cancel_run(
+    run_id: str,
+    current_user: CurrentUser,
+    db: DBDep,
+) -> CancelRunResponse:
+    return await QueueService(db).cancel_run(current_user, run_id)

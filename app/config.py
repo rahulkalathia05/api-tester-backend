@@ -45,8 +45,19 @@ class Settings(BaseSettings):
 
     # ── Worker / queue ────────────────────────────────────────────────────────
     RUN_QUEUE_KEY: str = "runner:queue"
+    # Sorted set of run_ids scheduled for retry, scored by next-attempt timestamp
+    RUN_SCHEDULED_KEY: str = "runner:scheduled"
+    # Per-run retry counter prefix — key: runner:retry:{run_id}
+    RUN_RETRY_PREFIX: str = "runner:retry:"
     RUN_MAX_RETRIES: int = 3
+    # Seconds to wait before each retry attempt (index 0 = first retry)
     RUN_RETRY_DELAYS: list[int] = [30, 120, 600]
+    # TTL for retry counter keys (cleanup after 24 h)
+    RUN_RETRY_TTL: int = 86_400
+    # Max concurrent collection runs in the worker
+    RUN_WORKER_CONCURRENCY: int = 3
+    # Seconds without update before a 'running' run is considered stalled
+    RUN_STALL_THRESHOLD_SECONDS: int = 600   # 10 minutes
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
