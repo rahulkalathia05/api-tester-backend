@@ -30,6 +30,7 @@ from app.utils.logger import setup_logging
 from app.worker.executor import execute_collection_run, recover_stalled_runs
 from app.worker.queue import dequeue_run, enqueue_run, pop_due_retries
 from app.worker.scheduler import schedule_loop
+from app.utils.backoff import delay_sequence
 
 setup_logging()
 logger = logging.getLogger("app.worker")
@@ -164,7 +165,7 @@ async def main() -> None:
         "Worker ready (concurrency=%d, max_retries=%d, retry_delays=%s)",
         settings.RUN_WORKER_CONCURRENCY,
         settings.RUN_MAX_RETRIES,
-        settings.RUN_RETRY_DELAYS,
+        delay_sequence(settings.RUN_MAX_RETRIES),
     )
 
     await asyncio.gather(
