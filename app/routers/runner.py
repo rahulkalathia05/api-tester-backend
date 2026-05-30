@@ -3,6 +3,7 @@ from fastapi import APIRouter, Query
 from app.dependencies import CurrentUser, DBDep, RedisDep
 from app.schemas.collection import Page
 from app.schemas.runner import (
+    AiAnalysisOut,
     CollectionRunRequest,
     RunStats,
     SingleRunRequest,
@@ -10,6 +11,7 @@ from app.schemas.runner import (
     TestRunDetail,
     TestRunOut,
 )
+from app.services.ai_service import AiService
 from app.services.runner_service import RunnerService
 from app.worker.queue import enqueue_run
 
@@ -93,3 +95,39 @@ async def get_run(run_id: str, current_user: CurrentUser, db: DBDep) -> TestRunD
 @router.get("/results/{result_id}", response_model=TestResultOut)
 async def get_result(result_id: str, current_user: CurrentUser, db: DBDep) -> TestResultOut:
     return await RunnerService(db).get_result(current_user, result_id)
+
+
+# ── AI Analysis ───────────────────────────────────────────────────────────────
+
+@router.post(
+    "/results/{result_id}/analyze",
+    response_model=AiAnalysisOut,
+    status_code=201,
+    summary="Generate AI root-cause analysis for a failed test result",
+    description=(
+        "Calls GPT-4o-mini with the full request/response/assertion context "
+        "and returns structured root causes, debugging steps, and likely fixes. "
+        "Results are cached — subsequent calls return the stored analysis. "
+        "Pass ?force=true to regenerate."
+    ),
+)
+async def analyze_result(
+    result_id: str,
+    current_user: CurrentUser,
+    db: DBDep,
+    force: bool = False,
+) -> AiAnalysisOut:
+    return await AiService(db).analyze(result_id, current_user.id, force=force)
+
+
+@router.get(
+    "/results/{result_id}/analysis",
+    response_model=AiAnalysisOut,
+    summary="Fetch a previously generated AI analysis",
+)
+async def get_analysis(
+    result_id: str,
+    current_user: CurrentUser,
+    db: DBDep,
+) -> AiAnalysisOut:
+    return await AiService(db).get_analysis(result_id, current_user.id)

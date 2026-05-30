@@ -80,6 +80,75 @@ class TestRunDetail(TestRunOut):
     results: list[TestResultOut] = []
 
 
+# ── AI Analysis ──────────────────────────────────────────────────────────────
+
+class RootCause(BaseModel):
+    title: str
+    description: str
+    confidence: Literal["high", "medium", "low"]
+
+
+class DebuggingStep(BaseModel):
+    step: int
+    action: str
+    detail: str
+
+
+class LikelyFix(BaseModel):
+    title: str
+    description: str
+    code: str | None = None
+
+
+class AiAnalysisOut(BaseModel):
+    """
+    Full structured output from the AI analysis.
+
+    The `suggestions` column in the DB stores a flat list for legacy compat;
+    this schema exposes the rich sectioned structure returned from the model.
+    """
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    test_result_id: str
+    model: str
+    summary: str                         # one-sentence diagnosis
+    root_causes: list[RootCause] = []
+    debugging_steps: list[DebuggingStep] = []
+    likely_fixes: list[LikelyFix] = []
+    prompt_tokens: int
+    completion_tokens: int
+    created_at: datetime
+
+    @classmethod
+    def model_validate(cls, obj, **kwargs):
+        """
+        When loading from an ORM AiAnalysis object, reconstruct the structured
+        fields from the flat `suggestions` column.
+        """
+        if hasattr(obj, "__tablename__"):
+            suggestions = obj.suggestions or []
+            return cls(
+                id=obj.id,
+                test_result_id=obj.test_result_id,
+                model=obj.model,
+                summary=obj.analysis,
+                root_causes=[
+                    s for s in suggestions if s.get("section") == "root_cause"
+                ],
+                debugging_steps=[
+                    s for s in suggestions if s.get("section") == "debugging_step"
+                ],
+                likely_fixes=[
+                    s for s in suggestions if s.get("section") == "likely_fix"
+                ],
+                prompt_tokens=obj.prompt_tokens,
+                completion_tokens=obj.completion_tokens,
+                created_at=obj.created_at,
+            )
+        return super().model_validate(obj, **kwargs)
+
+
 # ── Aggregate stats ───────────────────────────────────────────────────────────
 
 class RunStats(BaseModel):
